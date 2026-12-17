@@ -48,7 +48,7 @@ const L = {
     none: 'Нет событий. Добавьте пропущенное вручную.', simNote: 'Уверенность — имитация правил детектора, не ML.',
     prevPg: 'Пред. страница', nextPg: 'След. страница', keys: 'Клавиши: A принять · R отклонить · J/K следующий/предыдущий',
     shiftS: (d: number) => `${d > 0 ? '+' : '−'}1 с`, s: 'с', manual: 'вручную', unrev: 'не проверено', empty: 'Выберите событие',
-    hidden: 'скрыто', srcRules: 'Правила (демо)', srcModel: 'Модель (сервер)', api: 'Адрес сервера', edf: 'Файл EDF', analyze: 'Анализировать', busy: 'Анализ…', apiErr: (m: string) => `Сервер не ответил: ${m}. Запущен ли он и разрешён ли CORS для этой страницы?`, apiOk: (n: number, m: string) => `Модель ${m}: событий ${n}`, needFile: 'Выберите файл EDF', srcL: 'Источник подсказок', noRaw: 'В демо-архиве нет сырого сигнала для этого фрагмента — показана ближайшая сохранённая страница.', saved: 'Принято', rej: 'Отклонено', exportOk: 'JSON скопирован и скачан',
+    hidden: 'скрыто', srcRules: 'Правила (демо)', srcModel: 'Модель (сервер)', api: 'Адрес сервера', edf: 'Файл EDF', analyze: 'Анализировать', busy: 'Анализ…', apiErr: (m: string) => `Сервер не ответил: ${m}. Запущен ли он и разрешён ли CORS для этой страницы?`, apiOk: (n: number, m: string) => `Модель ${m}: событий ${n}`, needFile: 'Выберите файл EDF', srcL: 'Источник подсказок', noRaw: 'В демо-архиве нет сырого сигнала для этого фрагмента — показана ближайшая сохранённая страница.', saved: 'Принято', rej: 'Отклонено', exportOk: 'JSON скопирован и скачан', copiedOnly: 'JSON скопирован в буфер обмена',
   },
   en: {
     title: 'Labelling', sub: 'The model proposes, the clinician reviews. Every decision grows the dataset.',
@@ -62,7 +62,7 @@ const L = {
     none: 'No events. Add a missed one manually.', simNote: 'Confidence is simulated from detector rules, not ML.',
     prevPg: 'Prev. page', nextPg: 'Next page', keys: 'Keys: A accept · R reject · J/K next/previous',
     shiftS: (d: number) => `${d > 0 ? '+' : '−'}1 s`, s: 's', manual: 'manual', unrev: 'not reviewed', empty: 'Select an event',
-    hidden: 'hidden', srcRules: 'Rules (demo)', srcModel: 'Model (server)', api: 'Server URL', edf: 'EDF file', analyze: 'Analyze', busy: 'Analyzing…', apiErr: (m: string) => `Server did not respond: ${m}. Is it running and does CORS allow this page?`, apiOk: (n: number, m: string) => `Model ${m}: ${n} events`, needFile: 'Choose an EDF file', srcL: 'Hint source', noRaw: 'The demo archive has no raw signal for this segment — the nearest stored page is shown.', saved: 'Accepted', rej: 'Rejected', exportOk: 'JSON copied and downloaded',
+    hidden: 'hidden', srcRules: 'Rules (demo)', srcModel: 'Model (server)', api: 'Server URL', edf: 'EDF file', analyze: 'Analyze', busy: 'Analyzing…', apiErr: (m: string) => `Server did not respond: ${m}. Is it running and does CORS allow this page?`, apiOk: (n: number, m: string) => `Model ${m}: ${n} events`, needFile: 'Choose an EDF file', srcL: 'Hint source', noRaw: 'The demo archive has no raw signal for this segment — the nearest stored page is shown.', saved: 'Accepted', rej: 'Rejected', exportOk: 'JSON copied and downloaded', copiedOnly: 'JSON copied to the clipboard',
   },
 };
 
@@ -168,11 +168,20 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
       })),
     };
     const txt = JSON.stringify(payload, null, 2);
+    const filename = `labels-${s.id}.json`;
+    // Inside claude.ai the page may only save files through the `downloads` capability.
+    const cl = (window as unknown as { claude?: { use: (n: string) => Promise<{ save: (r: { filename: string; data: string }) => Promise<unknown> } | null> } }).claude;
+    const dl = cl ? await cl.use('downloads').catch(() => null) : null;
     try { await navigator.clipboard.writeText(txt); } catch { /* ignore */ }
+    if (dl) {
+      try { await dl.save({ filename, data: txt }); toast.success(l.exportOk); }
+      catch (e) { if ((e as { code?: string }).code !== 'declined') toast.success(l.copiedOnly); }
+      return;
+    }
     try {
       const a = document.createElement('a');
       a.href = URL.createObjectURL(new Blob([txt], { type: 'application/json' }));
-      a.download = `labels-${s.id}.json`; a.click();
+      a.download = filename; a.click();
     } catch { /* ignore */ }
     toast.success(l.exportOk);
   };
