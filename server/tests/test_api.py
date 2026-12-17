@@ -100,3 +100,9 @@ def test_window_labels():
               {"status": "edited", "type": "artifact", "start": 300, "end": 305}]
     y = window_labels(np.array([95.0, 120.0, 210.0, 298.0]), labels, ["background", "seizure", "artifact"])
     assert y == [1, 1, 0, 2]
+
+
+def test_mono_leads(tmp_path):
+    from eegserver.preprocess import load_edf
+    rec = load_edf(str(make(tmp_path)))
+    assert rec.mono is not None and rec.mono.shape[0] == 19 and rec.x.shape[0] == 16

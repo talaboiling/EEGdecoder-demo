@@ -13,7 +13,8 @@ class Backend:
     version = "0"
     classes: list[str] = []
 
-    def predict(self, w: np.ndarray) -> np.ndarray:  # w: [n, 16, win] µV
+    def predict(self, bip: np.ndarray, mono: np.ndarray | None) -> np.ndarray:
+        """bip: [n, 16, win], mono: [n, 19, win] or None; µV at 200 Hz."""
         raise NotImplementedError
 
 
@@ -28,7 +29,8 @@ class HeuristicBackend(Backend):
     version = "rules-0.1"
     classes = ["background", "seizure", "artifact"]
 
-    def predict(self, w):
+    def predict(self, bip, mono=None):
+        w = bip
         ll = np.abs(np.diff(w, axis=-1)).mean(-1)  # [n, 16]
         med = np.median(ll, 0)
         mad = np.median(np.abs(ll - med), 0) + 1e-6
@@ -45,16 +47,24 @@ class HeuristicBackend(Backend):
         return p / p.sum(1, keepdims=True)
 
 
+def labram_input_chans(repo: str, names: list[str]) -> list[int]:
+    """Same as LaBraM's utils.get_input_chans, read without importing utils.py (it pulls h5py, pyhealth…)."""
+    import ast
+    tree = ast.parse(open(os.path.join(repo, "utils.py"), encoding="utf-8").read())
+    std = next(ast.literal_eval(n.value) for n in tree.body
+               if isinstance(n, ast.Assign) and any(getattr(t, "id", "") == "standard_1020" for t in n.targets))
+    return [0] + [std.index(n) + 1 for n in names]  # 0 = CLS token
+
+
 class LabramBackend(Backend):
     """LaBraM fine-tuned with run_class_finetuning.py (flags: --model labram_base_patch200_200
-    --disable_rel_pos_bias --abs_pos_emb --disable_qkv_bias), 16 bipolar leads, 200 Hz."""
+    --disable_rel_pos_bias --abs_pos_emb --disable_qkv_bias), 19 referential leads, 200 Hz."""
     name = "labram"
 
     def __init__(self):
         import torch
         sys.path.insert(0, os.path.abspath(settings.labram_repo))
         import modeling_finetune  # noqa: F401  registers labram_* models in timm
-        import utils as lutils
         from timm.models import create_model
 
         if not settings.labram_ckpt or not os.path.exists(settings.labram_ckpt):
@@ -76,10 +86,13 @@ class LabramBackend(Backend):
         if any(x.startswith("head.") for x in miss):
             raise ValueError("Checkpoint has no classifier head: use a fine-tuned checkpoint, not labram-base.pth")
         self.model = m.eval().to(self.dev)
-        self.input_chans = lutils.get_input_chans(MODEL_NAMES)
+        self.input_chans = labram_input_chans(settings.labram_repo, MODEL_NAMES)
         self.version = os.path.basename(settings.labram_ckpt)
 
-    def predict(self, w, batch=32):
+    def predict(self, bip, mono, batch=32):
+        if mono is None:
+            raise ValueError("LaBraM needs referential leads: " + ", ".join(MODEL_NAMES))
+        w = mono
         t = self.torch
         out = []
         with t.no_grad():

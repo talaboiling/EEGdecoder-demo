@@ -22,7 +22,7 @@ Backends (`MODEL_BACKEND`):
 cd server
 python -m venv .venv && . .venv/bin/activate
 pip install -r requirements-dev.txt
-pytest -q                                   # 6 tests, heuristic backend
+pytest -q                                   # 7 tests, heuristic backend
 CORS_ORIGINS=http://localhost:5173 uvicorn eegserver.app:app --port 8000
 ```
 
@@ -62,7 +62,10 @@ Errors: `415` wrong file type, `413` too large, `422` montage cannot be built (m
 | `MAX_UPLOAD_MB` | `2048` | |
 
 Input: any EDF with 10–20 electrodes, referential (`EEG FP1-REF`, `Fp1`, `T3`/`T7` …) or already bipolar
-(`FP1-F7`, CHB-MIT style). The 16 leads are LaBraM's own bipolar channel names (`FP1-F7`, `F7-T7`, …).
+(`FP1-F7`, CHB-MIT style). The 16-lead bipolar montage is used for display and the heuristic backend.
+**LaBraM gets the 19 referential leads** (`FP1 FP2 F3 F4 C3 C4 P3 P4 O1 O2 F7 F8 T3 T4 T5 T6 FZ CZ PZ`,
+the names the authors used for TUAB/TUEV): its channel embedding has 128 slots and the bipolar names in its
+`standard_1020` list fall past them. Bipolar-only files therefore work with `heuristic` but not `labram` (422).
 
 ## Fine-tune LaBraM
 
@@ -111,6 +114,11 @@ Input: any EDF with 10–20 electrodes, referential (`EEG FP1-REF`, `Fp1`, `T3`/
    ```
    The backend builds the model with the same flags as step 4, scales input by 1/100 and passes
    `input_chans` exactly as LaBraM's `engine_for_finetuning.py` does.
+
+**Checked here (CPU, torch 2.2.2, Python 3.11):** `labram-base.pth` loads into the model (only the new
+classifier head is missing, as expected); `/analyze` with the LaBraM backend runs 5 min of EEG (59 windows)
+in ~2 s; windows from `make_windows` train with decreasing loss. Not checked: the authors' full
+`run_class_finetuning.py` (needs deepspeed, GPU) and accuracy on real data.
 
 ## Before real patients
 

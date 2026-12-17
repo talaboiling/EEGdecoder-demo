@@ -5,7 +5,7 @@ manifest.csv columns: edf,labels,patient
   labels  path to labels-*.json from the app's "Export JSON" (status/type/start/end)
   patient pseudonymous patient id (split is done by patient, never by window)
 
-Output: OUT/{train,val,test}/*.pkl, each {"signal": float32[16, win*200] µV, "label": int}
+Output: OUT/{train,val,test}/*.pkl, each {"signal": float32[19, win*200] µV (referential, MODEL_NAMES order), "label": int}
 Run from server/:  python -m finetune.make_windows manifest.csv data/windows
 """
 import argparse
@@ -53,7 +53,10 @@ def main():
     counts: dict[str, list[int]] = {k: [0] * len(classes) for k in ("train", "val", "test")}
     for i, r in enumerate(rows):
         rec = load_edf(r["edf"])
-        w, starts = windows(rec.x)
+        if rec.mono is None:
+            print("skip (no referential 10-20 leads):", r["edf"])
+            continue
+        w, starts = windows(rec.mono)
         labels = json.load(open(r["labels"], encoding="utf-8"))["labels"]
         y = window_labels(starts, labels, classes)
         d = os.path.join(a.out, split[r["patient"]])

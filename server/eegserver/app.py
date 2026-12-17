@@ -26,7 +26,8 @@ def health():
 def _analyze(path: str) -> dict:
     rec = load_edf(path)
     w, starts = windows(rec.x)
-    probs = backend.predict(w)
+    wm = windows(rec.mono)[0] if rec.mono is not None else None
+    probs = backend.predict(w, wm)
     return {
         "model": {"name": backend.name, "version": backend.version, "classes": backend.classes},
         "record": {"duration_s": round(rec.duration_s, 1), "fs_in": rec.fs_in, "fs_model": settings.fs, "channels": DISPLAY_NAMES},

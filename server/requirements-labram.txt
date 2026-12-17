@@ -1,5 +1,9 @@
-# Only for MODEL_BACKEND=labram. Install torch for your CUDA first:
-# https://pytorch.org/get-started/locally/
-torch>=2.0
+# Only for MODEL_BACKEND=labram and fine-tuning. Python 3.11 (as LaBraM recommends).
+# timm 0.4.12 breaks on very new torch (torch.jit.script removed); tested with torch 2.2.2.
+# GPU: install torch for your CUDA from https://pytorch.org/get-started/locally/ ; CPU:
+#   pip install torch==2.2.2 torchvision==0.17.2 --index-url https://download.pytorch.org/whl/cpu
+torch==2.2.2
+torchvision==0.17.2
+numpy<2
 timm==0.4.12
 einops

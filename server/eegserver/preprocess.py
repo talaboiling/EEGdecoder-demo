@@ -8,12 +8,13 @@ import numpy as np
 from scipy.signal import resample_poly
 
 from .config import settings
-from .montage import to_bipolar
+from .montage import to_bipolar, to_mono
 
 
 @dataclass
 class Record:
-    x: np.ndarray  # [16, n] µV at settings.fs
+    x: np.ndarray  # [16, n] bipolar µV at settings.fs (display, heuristic)
+    mono: np.ndarray | None  # [19, n] referential µV (LaBraM input) or None if leads are missing
     fs_in: float
     duration_s: float
     warnings: list[str]
@@ -26,7 +27,12 @@ def load_edf(path: str) -> Record:
     names = [raw.ch_names[i] for i in picks] or raw.ch_names
     data = raw.get_data(picks=names) * 1e6  # V -> µV
     x = to_bipolar(data, names)
-    return Record(*_clean(x, fs))
+    m = to_mono(data, names)
+    both = x if m is None else np.concatenate([x, m])
+    y, fs_in, dur, warn = _clean(both, fs)
+    if m is None:
+        warn.append("referential 10-20 leads missing: model input unavailable")
+    return Record(y[:16], None if m is None else y[16:], fs_in, dur, warn)
 
 
 def _clean(x: np.ndarray, fs: float) -> tuple[np.ndarray, float, float, list[str]]:
@@ -42,7 +48,7 @@ def _clean(x: np.ndarray, fs: float) -> tuple[np.ndarray, float, float, list[str
     r = Fraction(settings.fs / fs).limit_denominator(1000)
     if r != 1:
         x = resample_poly(x, r.numerator, r.denominator, axis=-1)
-    flat = np.where(x.std(axis=1) < 0.5)[0]
+    flat = np.where(x[:16].std(axis=1) < 0.5)[0]
     if len(flat):
         warn.append(f"flat leads: {', '.join(map(str, flat.tolist()))}")
     return x.astype(np.float32), fs, x.shape[1] / settings.fs, warn

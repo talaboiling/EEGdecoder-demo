@@ -5,9 +5,9 @@ import pickle
 
 import torch
 
-# Same 16 bipolar leads, in the same order, as eegserver.montage.MODEL_NAMES
-CH_NAMES = ["FP1-F7", "F7-T7", "T7-P7", "P7-O1", "FP2-F8", "F8-T8", "T8-P8", "P8-O2",
-            "FP1-F3", "F3-C3", "C3-P3", "P3-O1", "FP2-F4", "F4-C4", "C4-P4", "P4-O2"]
+# Same 19 referential leads, in the same order, as eegserver.montage.MODEL_NAMES
+CH_NAMES = ["FP1", "FP2", "F3", "F4", "C3", "C4", "P3", "P4", "O1", "O2", "F7", "F8",
+            "T3", "T4", "T5", "T6", "FZ", "CZ", "PZ"]
 
 
 class EEGWindows(torch.utils.data.Dataset):
