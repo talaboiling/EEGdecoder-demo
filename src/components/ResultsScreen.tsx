@@ -12,6 +12,7 @@ import { useReveal } from '../lib/useCanvas';
 import EEGCanvas, { type Band } from './EEGCanvas';
 import Timeline from './Timeline';
 import Spectrum from './Spectrum';
+import Annotate from './Annotate';
 import type { HeaderInfo } from './stages/Stages';
 
 interface Props { study: Study; header: HeaderInfo; onNew: () => void }
@@ -140,7 +141,7 @@ export default function ResultsScreen({ study: s, header, onNew }: Props) {
     ['Limitation:', 'the recording is synthetic, built from a childhood absence epilepsy pattern to test text templates.'],
   ]);
 
-  const SECS = ['sum', 'eeg', 'findings', 'report'];
+  const SECS = ['sum', 'eeg', 'findings', 'label', 'report'];
   useEffect(() => {
     const io = new IntersectionObserver((entries) => {
       const vis = entries.filter((e) => e.isIntersecting).sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
@@ -295,6 +296,8 @@ export default function ResultsScreen({ study: s, header, onNew }: Props) {
           </div>
         </motion.section>
       </div>
+
+      <Annotate key={s.id} study={s} />
 
       <div className="cols">
         <motion.section className="panel" id="report" {...fade(9)}>
