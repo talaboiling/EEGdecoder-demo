@@ -1,0 +1,5 @@
+# Only for MODEL_BACKEND=labram. Install torch for your CUDA first:
+# https://pytorch.org/get-started/locally/
+torch>=2.0
+timm==0.4.12
+einops

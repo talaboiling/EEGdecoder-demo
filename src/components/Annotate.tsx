@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState } from 'react';
 import { toast } from 'sonner';
 import clsx from 'clsx';
-import type { Study } from '../data/types';
+import type { Page, Study } from '../data/types';
 import { PAGE_LABEL, useI18n } from '../i18n';
 import { mmss } from '../lib/format';
 import EEGCanvas, { type Band } from './EEGCanvas';
@@ -23,7 +23,12 @@ interface Item {
   conf: number;
   z: number;
   channels: string[];
+  preview?: { t0: number; fs: number; data: number[][] };
 }
+
+interface ApiEvent { start: number; end: number; type: string; conf: number; channels: string[]; preview?: Item['preview'] }
+const API_DEFAULT = (import.meta.env.VITE_EEG_API as string | undefined) ?? 'http://localhost:8000';
+const toType = (t: string): LType => (t === 'seizure' ? 'seizure' : t === 'spikewave' || t === 'spike' ? 'spikewave' : t === 'artifact' ? 'artifact' : t === 'postictal' ? 'postictal' : 'other');
 
 const TYPES: LType[] = ['seizure', 'spikewave', 'artifact', 'postictal', 'other'];
 const TL = {
@@ -43,7 +48,7 @@ const L = {
     none: 'Нет событий. Добавьте пропущенное вручную.', simNote: 'Уверенность — имитация правил детектора, не ML.',
     prevPg: 'Пред. страница', nextPg: 'След. страница', keys: 'Клавиши: A принять · R отклонить · J/K следующий/предыдущий',
     shiftS: (d: number) => `${d > 0 ? '+' : '−'}1 с`, s: 'с', manual: 'вручную', unrev: 'не проверено', empty: 'Выберите событие',
-    hidden: 'скрыто', noRaw: 'В демо-архиве нет сырого сигнала для этого фрагмента — показана ближайшая сохранённая страница.', saved: 'Принято', rej: 'Отклонено', exportOk: 'JSON скопирован и скачан',
+    hidden: 'скрыто', srcRules: 'Правила (демо)', srcModel: 'Модель (сервер)', api: 'Адрес сервера', edf: 'Файл EDF', analyze: 'Анализировать', busy: 'Анализ…', apiErr: (m: string) => `Сервер не ответил: ${m}. Запущен ли он и разрешён ли CORS для этой страницы?`, apiOk: (n: number, m: string) => `Модель ${m}: событий ${n}`, needFile: 'Выберите файл EDF', srcL: 'Источник подсказок', noRaw: 'В демо-архиве нет сырого сигнала для этого фрагмента — показана ближайшая сохранённая страница.', saved: 'Принято', rej: 'Отклонено', exportOk: 'JSON скопирован и скачан',
   },
   en: {
     title: 'Labelling', sub: 'The model proposes, the clinician reviews. Every decision grows the dataset.',
@@ -57,7 +62,7 @@ const L = {
     none: 'No events. Add a missed one manually.', simNote: 'Confidence is simulated from detector rules, not ML.',
     prevPg: 'Prev. page', nextPg: 'Next page', keys: 'Keys: A accept · R reject · J/K next/previous',
     shiftS: (d: number) => `${d > 0 ? '+' : '−'}1 s`, s: 's', manual: 'manual', unrev: 'not reviewed', empty: 'Select an event',
-    hidden: 'hidden', noRaw: 'The demo archive has no raw signal for this segment — the nearest stored page is shown.', saved: 'Accepted', rej: 'Rejected', exportOk: 'JSON copied and downloaded',
+    hidden: 'hidden', srcRules: 'Rules (demo)', srcModel: 'Model (server)', api: 'Server URL', edf: 'EDF file', analyze: 'Analyze', busy: 'Analyzing…', apiErr: (m: string) => `Server did not respond: ${m}. Is it running and does CORS allow this page?`, apiOk: (n: number, m: string) => `Model ${m}: ${n} events`, needFile: 'Choose an EDF file', srcL: 'Hint source', noRaw: 'The demo archive has no raw signal for this segment — the nearest stored page is shown.', saved: 'Accepted', rej: 'Rejected', exportOk: 'JSON copied and downloaded',
   },
 };
 
@@ -78,6 +83,11 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
   const [sort, setSort] = useState<'time' | 'unc'>('unc');
   const [pg, setPg] = useState<number | null>(null);
   const [gain] = useState(150);
+  const [src, setSrc] = useState<'rules' | 'model'>('rules');
+  const [api, setApi] = useState(API_DEFAULT);
+  const [file, setFile] = useState<File | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [modelName, setModelName] = useState('rules-v0 (no ML)');
   const root = useRef<HTMLDivElement>(null);
 
   const list = useMemo(() => [...items].sort((a, b) => (sort === 'unc' && a.source === 'model' && b.source === 'model' ? a.conf - b.conf : a.start - b.start)), [items, sort]);
@@ -90,7 +100,29 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
     return best;
   };
   const vp = pg ?? (cur ? pageIdx(cur.start) : 0);
-  const page = s.pages[vp];
+  const pv = src === 'model' ? (cur?.preview ?? items.find((i) => i.preview)?.preview) : undefined;
+  const page: Page = pv ? { t0: pv.t0, kind: 'near', data: pv.data } : s.pages[vp];
+  const pageFs = pv ? pv.fs : s.displayFs;
+
+  const useRules = () => { const b = build(s); setSrc('rules'); setItems(b); setSel([...b].sort((a, c) => a.conf - c.conf)[0]?.id ?? null); setPg(null); setModelName('rules-v0 (no ML)'); };
+  const runModel = async () => {
+    if (!file) { toast.error(l.needFile); return; }
+    setBusy(true);
+    try {
+      const fd = new FormData();
+      fd.append('file', file);
+      const r = await fetch(api.replace(/\/$/, '') + '/analyze', { method: 'POST', body: fd });
+      const j = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(j.detail ?? `HTTP ${r.status}`);
+      const ev: ApiEvent[] = j.events ?? [];
+      const it: Item[] = ev.map((e, i) => ({ id: 'a' + i, source: 'model', start: e.start, end: e.end, type: toType(e.type), status: 'pending', modelType: toType(e.type), modelStart: e.start, modelEnd: e.end, conf: e.conf, z: 0, channels: e.channels, preview: e.preview }));
+      const name = `${j.model?.name ?? 'model'} ${j.model?.version ?? ''}`.trim();
+      setItems(it); setSel([...it].sort((a, c) => a.conf - c.conf)[0]?.id ?? null); setPg(null); setModelName(name);
+      toast.success(l.apiOk(it.length, name));
+    } catch (e) {
+      toast.error(l.apiErr(e instanceof Error ? e.message : String(e)));
+    } finally { setBusy(false); }
+  };
 
   const patch = (id: string, f: Partial<Item>) => setItems((a) => a.map((i) => (i.id === id ? { ...i, ...f } : i)));
   const changed = (i: Item) => i.type !== i.modelType || i.start !== i.modelStart || i.end !== i.modelEnd;
@@ -117,7 +149,7 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
   const addManual = () => {
     const t0 = page.t0;
     const id = 'x' + Date.now();
-    setItems((a) => [...a, { id, source: 'manual', start: t0 + 2, end: t0 + 7, type: 'seizure', status: 'pending', modelType: null, modelStart: t0 + 2, modelEnd: t0 + 7, conf: 0, z: 0, channels: [] }]);
+    setItems((a) => [...a, { id, source: 'manual', start: t0 + 2, end: t0 + 7, type: 'seizure', status: 'pending', modelType: null, modelStart: t0 + 2, modelEnd: t0 + 7, conf: 0, z: 0, channels: [], preview: pv }]);
     setSel(id);
   };
 
@@ -129,7 +161,7 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
 
   const doExport = async () => {
     const payload = {
-      study: s.id, patient: s.patient.code, model: 'rules-v0 (no ML)', blind, exportedAt: new Date().toISOString(),
+      study: s.id, patient: s.patient.code, file: src === 'model' ? file?.name : s.file, model: modelName, blind, exportedAt: new Date().toISOString(),
       labels: items.filter((i) => i.status !== 'pending').map((i) => ({
         source: i.source, status: i.status, start: i.start, end: i.end, type: i.status === 'rejected' ? 'none' : i.type,
         model: i.source === 'model' ? { type: i.modelType, start: i.modelStart, end: i.modelEnd, confidence: +i.conf.toFixed(2) } : null,
@@ -166,6 +198,20 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
       </div>
       <p className="muted small" style={{ margin: 0 }}>{blind ? l.blindHint : l.sub}</p>
 
+      <div className="lab-src">
+        <div className="seg" role="group" aria-label={l.srcL}>
+          <button type="button" aria-pressed={src === 'rules'} onClick={useRules}>{l.srcRules}</button>
+          <button type="button" aria-pressed={src === 'model'} onClick={() => setSrc('model')}>{l.srcModel}</button>
+        </div>
+        {src === 'model' && (
+          <form className="lab-api" onSubmit={(e) => { e.preventDefault(); runModel(); }}>
+            <label><span className="k">{l.api}</span><input className="txt" value={api} onChange={(e) => setApi(e.target.value)} inputMode="url" spellCheck={false} /></label>
+            <label><span className="k">{l.edf}</span><input className="txt" type="file" accept=".edf,.bdf" onChange={(e) => setFile(e.target.files?.[0] ?? null)} /></label>
+            <button type="submit" className="btn primary" disabled={busy}>{busy ? l.busy : l.analyze}</button>
+          </form>
+        )}
+      </div>
+
       <div className="lab-stats">
         <div><span className="k">{l.reviewed}</span><span className="v"><Num value={done.length} />/{items.length}</span>
           <i className="bar"><b style={{ width: `${items.length ? (100 * done.length) / items.length : 0}%` }} /></i></div>
@@ -180,15 +226,18 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
             <>
               <div className="lab-meta">
                 <span className="mono">{mmss(cur.start)}–{mmss(cur.end)}</span>
-                <span className="muted small">{PAGE_LABEL[lang][page.kind]}</span>
+                {!pv && <span className="muted small">{PAGE_LABEL[lang][page.kind]}</span>}
+                {cur.channels.length > 0 && <span className="muted small">{cur.channels.join(', ')}</span>}
                 {!blind && cur.source === 'model' && <span className="pill info">{l.model}: {tl[cur.modelType!]} · {l.conf} {Math.round(cur.conf * 100)}%</span>}
                 {cur.source === 'manual' && <span className="pill neutral">{l.manual}</span>}
               </div>
-              {(cur.end <= page.t0 || cur.start >= page.t0 + 10) && <p className="mnote" role="status">{l.noRaw}</p>}
-              <EEGCanvas page={page} channels={s.channels} fs={s.displayFs} gain={gain} bands={bands} rowH={22} minWidth={560} />
+              {!pv && (cur.end <= page.t0 || cur.start >= page.t0 + 10) && <p className="mnote" role="status">{l.noRaw}</p>}
+              <EEGCanvas page={page} channels={s.channels} fs={pageFs} gain={gain} bands={bands} rowH={22} minWidth={560} />
               <div className="lab-pgnav">
-                <button type="button" className="btn sm" disabled={vp === 0} onClick={() => setPg(vp - 1)}>‹ {l.prevPg}</button>
-                <button type="button" className="btn sm" disabled={vp === s.pages.length - 1} onClick={() => setPg(vp + 1)}>{l.nextPg} ›</button>
+                {!pv && <>
+                  <button type="button" className="btn sm" disabled={vp === 0} onClick={() => setPg(vp - 1)}>‹ {l.prevPg}</button>
+                  <button type="button" className="btn sm" disabled={vp === s.pages.length - 1} onClick={() => setPg(vp + 1)}>{l.nextPg} ›</button>
+                </>}
                 <button type="button" className="btn sm ghost" onClick={addManual}>＋ {l.add}</button>
               </div>
               <div className="lab-edit">
@@ -233,7 +282,7 @@ export default function Annotate({ study: s, onJump }: { study: Study; onJump?: 
               </li>
             ))}
           </ul>
-          <p className="muted small" style={{ margin: 0 }}>{l.simNote}</p>
+          {src === 'rules' && <p className="muted small" style={{ margin: 0 }}>{l.simNote}</p>}
         </div>
       </div>
 

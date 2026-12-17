@@ -45,3 +45,9 @@ A user-uploaded EDF has its header read for real; signal analysis is replayed fr
 - `src/components/ResultsScreen.tsx` — results and report
 
 Not for clinical use.
+
+## Labelling mode and model server
+
+Results → **Разметка**: the model (or the demo rules) proposes events, the clinician accepts, rejects or
+corrects them, and exports JSON labels for training. **Модель (сервер)** sends the EDF to the Python
+server in [`server/`](server/README.md) (FastAPI, LaBraM backend, fine-tuning scripts).
